@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Circle Accuracy</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: #0f0f13;
+    color: #fff;
+    font-family: 'Segoe UI', sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    gap: 20px;
+  }
+
+  h1 {
+    font-size: 1.2rem;
+    font-weight: 500;
+    color: #888;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  #canvas-wrap {
+    position: relative;
+  }
+
+  canvas {
+    background: #1a1a22;
+    border-radius: 16px;
+    cursor: crosshair;
+    display: block;
+    border: 1px solid #2a2a36;
+  }
+
+  #score-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.4s ease;
+  }
+
+  #score-overlay.visible {
+    opacity: 1;
+  }
+
+  #score-number {
+    font-size: 5rem;
+    font-weight: 800;
+    line-height: 1;
+  }
+
+  #score-label {
+    font-size: 1rem;
+    color: #888;
+    margin-top: 6px;
+  }
+
+  #hint {
+    font-size: 0.85rem;
+    color: #555;
+  }
+
+  #try-again {
+    display: none;
+    padding: 10px 28px;
+    background: #2a2a36;
+    border: none;
+    border-radius: 8px;
+    color: #fff;
+    font-size: 0.95rem;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+
+  #try-again:hover {
+    background: #3a3a50;
+  }
+</style>
+</head>
+<body>
+
+<h1>Draw a Circle</h1>
+
+<div id="canvas-wrap">
+  <canvas id="c" width="500" height="500"></canvas>
+  <div id="score-overlay">
+    <div id="score-number">—</div>
+    <div id="score-label">accuracy</div>
+  </div>
+</div>
+
+<p id="hint">Click and drag to draw</p>
+<button id="try-again" onclick="reset()">Try Again</button>
+
+<script>
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const overlay = document.getElementById('score-overlay');
+  const scoreEl = document.getElementById('score-number');
+  const hint = document.getElementById('hint');
+  const btn = document.getElementById('try-again');
+
+  let drawing = false;
+  let points = [];
+
+  canvas.addEventListener('mousedown', e => {
+    drawing = true;
+    points = [];
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    overlay.classList.remove('visible');
+    btn.style.display = 'none';
+    hint.textContent = 'Keep drawing…';
+    const r = canvas.getBoundingClientRect();
+    points.push({ x: e.clientX - r.left, y: e.clientY - r.top });
+  });
+
+  canvas.addEventListener('mousemove', e => {
+    if (!drawing) return;
+    const r = canvas.getBoundingClientRect();
+    const pt = { x: e.clientX - r.left, y: e.clientY - r.top };
+    points.push(pt);
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawPath(points, '#6c8ef5');
+  });
+
+  canvas.addEventListener('mouseup', () => {
+    if (!drawing || points.length < 20) return;
+    drawing = false;
+    evaluate();
+  });
+
+  canvas.addEventListener('mouseleave', () => {
+    if (drawing && points.length > 20) {
+      drawing = false;
+      evaluate();
+    }
+  });
+
+  function drawPath(pts, color) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+
+  function evaluate() {
+    // Centroid
+    const cx = points.reduce((s, p) => s + p.x, 0) / points.length;
+    const cy = points.reduce((s, p) => s + p.y, 0) / points.length;
+
+    // Radii from centroid
+    const radii = points.map(p => Math.hypot(p.x - cx, p.y - cy));
+    const avgR = radii.reduce((s, r) => s + r, 0) / radii.length;
+
+    // Normalised deviation
+    const variance = radii.reduce((s, r) => s + Math.pow(r - avgR, 2), 0) / radii.length;
+    const stdDev = Math.sqrt(variance);
+    const cv = stdDev / avgR; // coefficient of variation
+
+    // Check closure: distance from last point to first
+    const closureDist = Math.hypot(
+      points[points.length - 1].x - points[0].x,
+      points[points.length - 1].y - points[0].y
+    );
+    const closurePenalty = Math.min(closureDist / avgR, 1); // 0 = closed, 1 = wide open
+
+    // Raw score
+    const shapeScore = Math.max(0, 1 - cv * 3);
+    const closureScore = Math.max(0, 1 - closurePenalty * 0.8);
+    const accuracy = Math.round(shapeScore * 0.75 * 100 + closureScore * 0.25 * 100);
+
+    // Draw perfect circle overlay
+    ctx.beginPath();
+    ctx.arc(cx, cy, avgR, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 6]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Redraw user path on top
+    drawPath(points, scoreColor(accuracy));
+
+    // Show score
+    scoreEl.textContent = accuracy + '%';
+    scoreEl.style.color = scoreColor(accuracy);
+    overlay.classList.add('visible');
+    hint.textContent = scoreComment(accuracy);
+    btn.style.display = 'inline-block';
+  }
+
+  function scoreColor(pct) {
+    if (pct >= 90) return '#00c896';
+    if (pct >= 70) return '#f7a600';
+    return '#f6465d';
+  }
+
+  function scoreComment(pct) {
+    if (pct >= 95) return 'Perfect! Are you a compass?';
+    if (pct >= 85) return 'Excellent circle!';
+    if (pct >= 70) return 'Pretty good!';
+    if (pct >= 50) return 'Getting there…';
+    return 'Keep practising!';
+  }
+
+  function reset() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    overlay.classList.remove('visible');
+    btn.style.display = 'none';
+    hint.textContent = 'Click and drag to draw';
+    points = [];
+  }
+</script>
+</body>
+</html>
